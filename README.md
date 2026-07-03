@@ -19,8 +19,9 @@ Proportional earned screen time is the proven pattern (Opal, one sec). We copy i
 
 | Stage | State |
 |---|---|
-| Interactive UI prototype (React) | ✅ v0.2 — task CRUD, draining budget, emergency unlock |
+| Interactive UI prototype (React) | ✅ v0.3 — icon system, onboarding, profile, privacy controls |
 | Gamification math (XP curve, streak rules, min/task formula) | ✅ v0.2 — see The economy |
+| Onboarding + profile + privacy controls (export/erase) | ✅ v0.3 |
 | React Native app shell (Expo prebuild / bare) | ⬜ |
 | Android blocking module (UsageStatsManager + overlay) | ⬜ |
 | iOS blocking (Screen Time API — requires Family Controls entitlement from Apple) | ⬜ |
@@ -35,6 +36,13 @@ One deterministic formula, no per-task hand-tuning:
 - **Daily cap: 60 scroll minutes**, regardless of tasks completed
 - Budget drains during a scroll session; at zero the apps re-lock automatically
 - Emergency unlock: once per week, resets the streak to zero
+
+## Privacy principles (non-negotiable)
+
+- **Local-first, no account.** All data lives on the device. There is no server to breach.
+- **No analytics, no third-party SDKs, no trackers.** The app that guards your attention doesn't get to harvest it.
+- **User owns the exit:** one-tap JSON export and a full erase, both in Profile.
+- **RN build:** encrypted storage (expo-secure-store for sensitive values, SQLite for tasks); blocked-app list never leaves the device — the blocking layer runs entirely on-device by nature of the platform APIs.
 
 ## Platform reality check
 
