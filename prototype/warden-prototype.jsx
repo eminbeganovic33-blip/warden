@@ -5,13 +5,15 @@ import {
   Music2, Bell, Play, Square, ChevronRight, AlertTriangle,
 } from "lucide-react";
 
-/* ————— WARDEN v0.3 — earn your scroll —————
+/* ————— WARDEN v0.3.1 — earn your scroll —————
    v0.2 → v0.3:
    - Emoji removed; lucide icon system throughout
    - Three-step onboarding (value prop → identity + app picks → the deal)
    - Profile tab: settings (blocked apps, daily cap, reminder) and
      privacy controls (local-only statement, JSON export, full erase)
    - Same v0.2 economy engine underneath
+   v0.3.1: settings rebuilt on native patterns — switch rows for
+   locked apps, segmented control for the cap, unified icon tiles.
    Persistence is in-memory by design; the RN build swaps this layer
    for encrypted AsyncStorage/SQLite. Privacy principles: README.     */
 
@@ -174,6 +176,8 @@ export default function Warden() {
         .task-row:hover { background: ${T.cardHi} !important; }
         .task-row:hover .del { opacity: 1; }
         .settings-row:hover { background: ${T.cardHi}; }
+        .phone-scroll { scrollbar-width: none; }
+        .phone-scroll::-webkit-scrollbar { display: none; }
         @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
       `}</style>
 
@@ -261,12 +265,12 @@ export default function Warden() {
                 <div style={{ fontSize: 12, letterSpacing: "0.18em", color: T.dim, fontWeight: 500 }}>WARDEN</div>
                 <div style={{ fontSize: 24, fontWeight: 700, color: T.ink, marginTop: 2 }}>Friday, Jul 3</div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Flame size={20} color={S.streak > 0 ? T.gold : T.faint} fill={S.streak > 0 ? T.gold : "none"} />
-                <div>
-                  <div style={{ fontSize: 20, fontWeight: 700, color: S.streak > 0 ? T.gold : T.faint, lineHeight: 1 }}>{S.streak}</div>
-                  <div style={{ fontSize: 10, color: T.dim }}>day streak</div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 5 }}>
+                  <Flame size={18} color={S.streak > 0 ? T.gold : T.faint} fill={S.streak > 0 ? T.gold : "none"} />
+                  <span style={{ fontSize: 21, fontWeight: 700, color: S.streak > 0 ? T.gold : T.faint, lineHeight: 1 }}>{S.streak}</span>
                 </div>
+                <div style={{ fontSize: 10, color: T.dim, marginTop: 2 }}>day streak</div>
               </div>
             </div>
             <div style={{ marginTop: 14 }}>
@@ -302,7 +306,7 @@ export default function Warden() {
             </div>
           )}
 
-          <div style={{ flex: 1, overflowY: "auto", padding: "14px 22px 92px" }}>
+          <div className="phone-scroll" style={{ flex: 1, overflowY: "auto", padding: "14px 22px 92px" }}>
             {tab === "today" && (
               <>
                 {S.tasks.length === 0 ? (
@@ -450,34 +454,34 @@ export default function Warden() {
                 {/* settings */}
                 <SectionLabel text="SETTINGS" style={{ marginTop: 20 }} />
                 <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, overflow: "hidden" }}>
-                  <div style={{ padding: "13px 16px", borderBottom: `1px solid ${T.line}` }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Locked apps</div>
-                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                      {APP_CATALOG.map(({ id, name, Icon }) => {
-                        const on = S.blocked.includes(id);
-                        return (
-                          <Chip key={id} active={on} activeColor={T.gold} onClick={() => toggleBlocked(id)}>
-                            <Icon size={12} style={{ marginRight: 5, verticalAlign: -1.5 }} />{name}
-                          </Chip>
-                        );
-                      })}
+                  <div style={{ padding: "6px 0 8px", borderBottom: `1px solid ${T.line}` }}>
+                    <div style={{ padding: "8px 16px 4px", fontSize: 13.5, fontWeight: 600, color: T.ink }}>
+                      Locked apps <span style={{ color: T.faint, fontWeight: 500 }}>· {S.blocked.length} of {APP_CATALOG.length}</span>
                     </div>
+                    {APP_CATALOG.map(({ id, name, Icon }) => {
+                      const on = S.blocked.includes(id);
+                      return (
+                        <div key={id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 16px", minHeight: 30 }}>
+                          <span style={{ width: 30, height: 30, borderRadius: 9, background: on ? "rgba(255,194,75,.14)" : T.cardHi, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transition: "background .2s" }}>
+                            <Icon size={15} color={on ? T.gold : T.faint} />
+                          </span>
+                          <span style={{ flex: 1, fontSize: 13.5, fontWeight: 600, color: on ? T.ink : T.faint, transition: "color .2s" }}>{name}</span>
+                          <Switch on={on} onClick={() => toggleBlocked(id)} label={`Lock ${name}`} />
+                        </div>
+                      );
+                    })}
                   </div>
                   <div style={{ padding: "13px 16px", borderBottom: `1px solid ${T.line}` }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: T.ink, marginBottom: 8 }}>Daily scroll cap</div>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      {CAP_OPTIONS.map((c) => (
-                        <Chip key={c} active={S.dailyCap === c} onClick={() => patch({ dailyCap: c })}>{c} min</Chip>
-                      ))}
-                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: T.ink, marginBottom: 9 }}>Daily scroll cap</div>
+                    <Segmented options={CAP_OPTIONS} value={S.dailyCap} onChange={(c) => patch({ dailyCap: c })} format={(c) => `${c} min`} />
                   </div>
-                  <button className="settings-row" onClick={() => patch({ reminder: !S.reminder })} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "13px 16px", background: "transparent", border: "none", color: T.ink, fontSize: 13.5, fontWeight: 600, transition: "background .15s" }}>
-                    <Bell size={16} color={T.dim} />
-                    Morning keystone reminder
-                    <span style={{ marginLeft: "auto", width: 38, height: 22, borderRadius: 99, background: S.reminder ? T.mint : T.cardHi, position: "relative", transition: "background .2s" }}>
-                      <span style={{ position: "absolute", top: 3, left: S.reminder ? 19 : 3, width: 16, height: 16, borderRadius: 99, background: T.bg, transition: "left .2s" }} />
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 16px" }}>
+                    <span style={{ width: 30, height: 30, borderRadius: 9, background: S.reminder ? "rgba(75,214,163,.12)" : T.cardHi, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, transition: "background .2s" }}>
+                      <Bell size={15} color={S.reminder ? T.mint : T.faint} />
                     </span>
-                  </button>
+                    <span style={{ flex: 1, fontSize: 13.5, fontWeight: 600, color: T.ink }}>Morning keystone reminder</span>
+                    <Switch on={S.reminder} onClick={() => patch({ reminder: !S.reminder })} label="Morning keystone reminder" />
+                  </div>
                 </div>
 
                 {/* privacy */}
@@ -513,7 +517,7 @@ export default function Warden() {
                 </div>
 
                 <div style={{ marginTop: 18, textAlign: "center", fontSize: 11, color: T.faint, lineHeight: 1.6 }}>
-                  Warden v0.3 · built on the if-it-works-copy-it doctrine
+                  Warden v0.3.1 · built on the if-it-works-copy-it doctrine
                 </div>
               </>
             )}
@@ -540,6 +544,29 @@ export default function Warden() {
 }
 
 /* ——— pieces ——— */
+
+function Switch({ on, onClick, label }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} onClick={onClick} style={{ width: 40, height: 24, borderRadius: 99, border: "none", background: on ? T.mint : T.cardHi, position: "relative", padding: 0, transition: "background .2s", flexShrink: 0 }}>
+      <span style={{ position: "absolute", top: 3, left: on ? 19 : 3, width: 18, height: 18, borderRadius: 99, background: T.ink, transition: "left .2s cubic-bezier(.2,.9,.3,1)", boxShadow: "0 1px 3px rgba(0,0,0,.45)" }} />
+    </button>
+  );
+}
+
+function Segmented({ options, value, onChange, format }) {
+  return (
+    <div role="radiogroup" style={{ display: "flex", background: T.bg, border: `1px solid ${T.line}`, borderRadius: 11, padding: 3, gap: 2 }}>
+      {options.map((o) => {
+        const active = value === o;
+        return (
+          <button key={o} role="radio" aria-checked={active} onClick={() => onChange(o)} style={{ flex: 1, padding: "8px 0", borderRadius: 8, border: "none", background: active ? T.gold : "transparent", color: active ? "#20180A" : T.dim, fontWeight: 700, fontSize: 12.5, transition: "all .15s" }}>
+            {format ? format(o) : o}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 function DealRow({ Icon, title, body }) {
   return (
