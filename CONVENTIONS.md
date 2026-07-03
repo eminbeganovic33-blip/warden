@@ -14,7 +14,8 @@ The doctrine: **if it works, copy it. Don't invent new stuff just because.**
 
 - Empty states, error states, and loading states are designed, not defaulted.
 - Every interactive element has press/hover feedback; nothing dead to the touch.
-- Copy in the UI is written deliberately — active voice, says exactly what happens.
+- Copy in the UI is written deliberately — active voice, says exactly what happens. Plain and factual: no jokes, no sarcasm, no cleverness at the user's expense.
+- Component reuse never overrides context: settings get rows and switches, composers get chips.
 - Spacing and type follow one scale per app, defined once, never eyeballed per-screen.
 - Works offline-first where it plausibly can; state survives an app kill.
 

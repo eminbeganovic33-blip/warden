@@ -19,9 +19,11 @@ Proportional earned screen time is the proven pattern (Opal, one sec). We copy i
 
 | Stage | State |
 |---|---|
-| Interactive UI prototype (React) | ✅ v0.3 — icon system, onboarding, profile, privacy controls |
+| Interactive UI prototype (React) | ✅ v0.4 — session flow, expanded app catalog, custom apps |
 | Gamification math (XP curve, streak rules, min/task formula) | ✅ v0.2 — see The economy |
 | Onboarding + profile + privacy controls (export/erase) | ✅ v0.3 |
+| Session flow: open app → countdown → lock takeover | ✅ v0.4 (prototype) |
+| Warden as Android launcher (home-screen replacement) | ⬜ roadmap |
 | React Native app shell (Expo prebuild / bare) | ⬜ |
 | Android blocking module (UsageStatsManager + overlay) | ⬜ |
 | iOS blocking (Screen Time API — requires Family Controls entitlement from Apple) | ⬜ |
@@ -43,6 +45,19 @@ One deterministic formula, no per-task hand-tuning:
 - **No analytics, no third-party SDKs, no trackers.** The app that guards your attention doesn't get to harvest it.
 - **User owns the exit:** one-tap JSON export and a full erase, both in Profile.
 - **RN build:** encrypted storage (expo-secure-store for sensitive values, SQLite for tasks); blocked-app list never leaves the device — the blocking layer runs entirely on-device by nature of the platform APIs.
+
+## Sessions and the launcher direction
+
+A session is the unit of screen-time use: the user taps an unlocked app, Warden opens it, the budget counts down, and when it reaches zero the app is locked again. How "locked again" is enforced differs by platform:
+
+- **Android (standard app):** UsageStatsManager detects the blocked app in the foreground; at zero, Warden draws a full-screen overlay or performs the global Home action via an Accessibility Service, returning the user to Warden's lock screen.
+- **Android (launcher mode, roadmap):** Warden registers as the device home screen (`CATEGORY_HOME` intent), making it the phone's primary interface. Every app launch flows through Warden; sessions are started from Warden and ended by it. This is a proven category (minimalist launchers) and the strongest form of the product.
+- **iOS:** launcher replacement is not permitted. Sessions map to the Screen Time API: Warden lifts the ManagedSettings shield for the earned minutes and a DeviceActivity monitor re-applies it when the interval ends — the system blocks the app mid-use. This is how existing session-based blockers implement it.
+- **Web prototype:** universal links open the native apps from the browser; the countdown and lock takeover are fully implemented as screens. No web technology can close another app, so enforcement is simulated by design.
+
+## Copy principles
+
+Product copy is plain, factual, and specific. It states what happens and what it costs. No jokes, no sarcasm, no cleverness at the user's expense.
 
 ## Platform reality check
 

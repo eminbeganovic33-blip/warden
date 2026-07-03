@@ -2,20 +2,20 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   Flame, Lock, Unlock, Check, Plus, X, KeyRound, ListChecks, BarChart3,
   User, ShieldCheck, Download, Trash2, Instagram, Youtube, Twitter,
-  Music2, Bell, Play, Square, ChevronRight, AlertTriangle,
+  Music2, Bell, Square, ChevronRight, AlertTriangle, Globe, Facebook,
+  Twitch, Ghost, Clapperboard, MessageCircle, ExternalLink,
 } from "lucide-react";
 
-/* ————— WARDEN v0.3.1 — earn your scroll —————
-   v0.2 → v0.3:
-   - Emoji removed; lucide icon system throughout
-   - Three-step onboarding (value prop → identity + app picks → the deal)
-   - Profile tab: settings (blocked apps, daily cap, reminder) and
-     privacy controls (local-only statement, JSON export, full erase)
-   - Same v0.2 economy engine underneath
-   v0.3.1: settings rebuilt on native patterns — switch rows for
-   locked apps, segmented control for the cap, unified icon tiles.
+/* ————— WARDEN v0.4 — earn your scroll —————
+   v0.4:
+   - App catalog expanded to 8 + user-defined custom apps
+   - Session flow: tapping an unlocked app opens it (universal link)
+     and starts the countdown; at zero, a full-screen lock takeover
+     replaces the session — the launcher/overlay experience, designed
+     here before native code exists
+   - Complete copy pass: plain, factual product language throughout
    Persistence is in-memory by design; the RN build swaps this layer
-   for encrypted AsyncStorage/SQLite. Privacy principles: README.     */
+   for encrypted storage (see README privacy principles).            */
 
 const SIZES = {
   quick: { label: "Quick", work: 10 },
@@ -36,10 +36,14 @@ const T = {
 };
 
 const APP_CATALOG = [
-  { id: "instagram", name: "Instagram", Icon: Instagram },
-  { id: "tiktok", name: "TikTok", Icon: Music2 },
-  { id: "youtube", name: "YouTube", Icon: Youtube },
-  { id: "x", name: "X", Icon: Twitter },
+  { id: "instagram", name: "Instagram", Icon: Instagram, url: "https://www.instagram.com" },
+  { id: "tiktok", name: "TikTok", Icon: Music2, url: "https://www.tiktok.com" },
+  { id: "youtube", name: "YouTube", Icon: Youtube, url: "https://www.youtube.com" },
+  { id: "x", name: "X", Icon: Twitter, url: "https://x.com" },
+  { id: "reddit", name: "Reddit", Icon: MessageCircle, url: "https://www.reddit.com" },
+  { id: "facebook", name: "Facebook", Icon: Facebook, url: "https://www.facebook.com" },
+  { id: "snapchat", name: "Snapchat", Icon: Ghost, url: "https://www.snapchat.com" },
+  { id: "netflix", name: "Netflix", Icon: Clapperboard, url: "https://www.netflix.com" },
 ];
 
 const seedTasks = [
@@ -52,6 +56,7 @@ const seedTasks = [
 
 const freshState = () => ({
   user: { name: "" },
+  customApps: [],
   blocked: ["instagram", "tiktok", "youtube", "x"],
   dailyCap: 60,
   reminder: true,
@@ -61,7 +66,6 @@ const freshState = () => ({
   emergencyUsed: false,
 });
 
-/* ——— keyhole mark (the signature) ——— */
 function Mark({ size = 64, color = T.gold }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -73,19 +77,25 @@ function Mark({ size = 64, color = T.gold }) {
 }
 
 export default function Warden() {
-  const [screen, setScreen] = useState("welcome"); // welcome | main
+  const [screen, setScreen] = useState("welcome");
   const [step, setStep] = useState(0);
   const [S, setS] = useState(freshState());
   const [tab, setTab] = useState("today");
   const [flash, setFlash] = useState(null);
-  const [scrolling, setScrolling] = useState(false);
+  const [sessionApp, setSessionApp] = useState(null); // app object during a session
+  const [takeover, setTakeover] = useState(null);     // app object after time expires
   const [forcedOpen, setForcedOpen] = useState(false);
   const [confirmEmergency, setConfirmEmergency] = useState(false);
   const [confirmErase, setConfirmErase] = useState(false);
   const [draft, setDraft] = useState({ title: "", size: "standard", keystone: false });
+  const [newApp, setNewApp] = useState("");
   const nextId = useRef(100);
 
-  /* ——— derived economy ——— */
+  /* ——— derived ——— */
+  const allApps = [
+    ...APP_CATALOG,
+    ...S.customApps.map((c) => ({ ...c, Icon: Globe, url: null, custom: true })),
+  ];
   const doneTasks = S.tasks.filter((t) => t.done);
   const rawEarned = doneTasks.reduce((s, t) => s + scrollOf(t.size), 0);
   const earned = Math.min(rawEarned, S.dailyCap);
@@ -98,17 +108,20 @@ export default function Warden() {
   const totalXP = LIFETIME_XP_BASE + todayXP;
   const level = 1 + Math.floor(totalXP / XP_PER_LEVEL);
   const levelXP = totalXP % XP_PER_LEVEL;
-  const blockedApps = APP_CATALOG.filter((a) => S.blocked.includes(a.id));
+  const blockedApps = allApps.filter((a) => S.blocked.includes(a.id));
 
-  /* ——— scroll drain (demo: 1s = 1 budget minute) ——— */
+  /* ——— session timer (prototype timing: 1 s = 1 min) ——— */
   useEffect(() => {
-    if (!scrolling) return;
+    if (!sessionApp) return;
     const iv = setInterval(() => setS((p) => ({ ...p, spent: p.spent + 1 })), 1000);
     return () => clearInterval(iv);
-  }, [scrolling]);
+  }, [sessionApp]);
   useEffect(() => {
-    if (scrolling && remaining <= 0) setScrolling(false);
-  }, [remaining, scrolling]);
+    if (sessionApp && remaining <= 0) {
+      setTakeover(sessionApp);
+      setSessionApp(null);
+    }
+  }, [remaining, sessionApp]);
 
   /* ——— actions ——— */
   const patch = (p) => setS((prev) => ({ ...prev, ...p }));
@@ -133,13 +146,30 @@ export default function Warden() {
   };
   const toggleBlocked = (id) =>
     patch({ blocked: S.blocked.includes(id) ? S.blocked.filter((b) => b !== id) : [...S.blocked, id] });
+  const addCustomApp = () => {
+    const name = newApp.trim();
+    if (!name) return;
+    const id = `custom-${nextId.current++}`;
+    patch({ customApps: [...S.customApps, { id, name }], blocked: [...S.blocked, id] });
+    setNewApp("");
+  };
+  const removeCustomApp = (id) =>
+    patch({ customApps: S.customApps.filter((c) => c.id !== id), blocked: S.blocked.filter((b) => b !== id) });
+  const startSession = (app) => {
+    if (!access) return;
+    setSessionApp(app);
+    if (app.url) {
+      try { window.open(app.url, "_blank", "noopener"); } catch (e) { /* sandboxed preview */ }
+    }
+  };
+  const endSession = () => setSessionApp(null);
   const emergencyUnlock = () => {
     setForcedOpen(true);
     setConfirmEmergency(false);
     patch({ streak: 0, emergencyUsed: true });
   };
   const exportData = () => {
-    const payload = { app: "warden", version: "0.3", exportedAt: new Date().toISOString(), ...S };
+    const payload = { app: "warden", version: "0.4", exportedAt: new Date().toISOString(), ...S };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -151,7 +181,8 @@ export default function Warden() {
   const eraseAll = () => {
     setS(freshState());
     setForcedOpen(false);
-    setScrolling(false);
+    setSessionApp(null);
+    setTakeover(null);
     setConfirmErase(false);
     setTab("today");
     setStep(0);
@@ -176,6 +207,7 @@ export default function Warden() {
         .task-row:hover { background: ${T.cardHi} !important; }
         .task-row:hover .del { opacity: 1; }
         .settings-row:hover { background: ${T.cardHi}; }
+        .app-card:hover { border-color: ${T.mint} !important; transform: translateY(-1px); }
         .phone-scroll { scrollbar-width: none; }
         .phone-scroll::-webkit-scrollbar { display: none; }
         @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
@@ -196,24 +228,24 @@ export default function Warden() {
           )}
 
           {step === 1 && (
-            <div style={{ flex: 1, padding: "48px 28px 0", animation: "fadeUp .4s ease" }}>
-              <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: T.ink }}>Who's the warden?</h2>
+            <div className="phone-scroll" style={{ flex: 1, overflowY: "auto", padding: "48px 28px 12px", animation: "fadeUp .4s ease" }}>
+              <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: T.ink }}>Your name</h2>
               <input
                 value={S.user.name}
                 onChange={(e) => patch({ user: { name: e.target.value } })}
-                placeholder="Your name"
-                style={{ width: "100%", boxSizing: "border-box", marginTop: 14, background: T.card, border: `1px solid ${T.line}`, borderRadius: 12, padding: "13px 14px", color: T.ink, fontSize: 15, fontFamily: "inherit" }}
+                placeholder="Name"
+                style={{ width: "100%", boxSizing: "border-box", marginTop: 12, background: T.card, border: `1px solid ${T.line}`, borderRadius: 12, padding: "13px 14px", color: T.ink, fontSize: 15, fontFamily: "inherit" }}
               />
-              <h2 style={{ margin: "30px 0 4px", fontSize: 24, fontWeight: 700, color: T.ink }}>What gets locked?</h2>
-              <p style={{ margin: 0, fontSize: 13, color: T.dim }}>You can change this later in Profile.</p>
+              <h2 style={{ margin: "28px 0 4px", fontSize: 24, fontWeight: 700, color: T.ink }}>Choose apps to lock</h2>
+              <p style={{ margin: 0, fontSize: 13, color: T.dim }}>You can change this later, and add apps not listed here, in Profile.</p>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 14 }}>
                 {APP_CATALOG.map(({ id, name, Icon }) => {
                   const on = S.blocked.includes(id);
                   return (
-                    <button key={id} onClick={() => toggleBlocked(id)} style={{ display: "flex", alignItems: "center", gap: 10, background: on ? "rgba(255,194,75,.08)" : T.card, border: `1px solid ${on ? T.gold : T.line}`, borderRadius: 14, padding: "13px 14px", color: on ? T.ink : T.dim, fontSize: 14, fontWeight: 600 }}>
-                      <Icon size={18} color={on ? T.gold : T.dim} />
+                    <button key={id} onClick={() => toggleBlocked(id)} style={{ display: "flex", alignItems: "center", gap: 10, background: on ? "rgba(255,194,75,.08)" : T.card, border: `1px solid ${on ? T.gold : T.line}`, borderRadius: 14, padding: "12px 13px", color: on ? T.ink : T.dim, fontSize: 13.5, fontWeight: 600 }}>
+                      <Icon size={17} color={on ? T.gold : T.dim} />
                       {name}
-                      {on && <Check size={15} color={T.gold} style={{ marginLeft: "auto" }} />}
+                      {on && <Check size={14} color={T.gold} style={{ marginLeft: "auto" }} />}
                     </button>
                   );
                 })}
@@ -222,19 +254,18 @@ export default function Warden() {
           )}
 
           {step === 2 && (
-            <div style={{ flex: 1, padding: "48px 28px 0", animation: "fadeUp .4s ease" }}>
-              <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: T.ink }}>The deal</h2>
+            <div className="phone-scroll" style={{ flex: 1, overflowY: "auto", padding: "48px 28px 12px", animation: "fadeUp .4s ease" }}>
+              <h2 style={{ margin: 0, fontSize: 24, fontWeight: 700, color: T.ink }}>How Warden works</h2>
               <div style={{ marginTop: 18, display: "flex", flexDirection: "column", gap: 12 }}>
-                <DealRow Icon={KeyRound} title="Keystones open the vault" body="Mark 2–3 tasks as keystones each morning. Nothing unlocks until all of them are done." />
-                <DealRow Icon={Flame} title="Work buys feed time" body={`Every finished task earns scroll minutes — 25 min of work buys ${scrollOf("standard")} min of feed. Daily cap: ${S.dailyCap} min.`} />
-                <DealRow Icon={Lock} title="Empty budget, locked apps" body="Your budget drains while you scroll. At zero, apps re-lock. One emergency unlock per week — it costs your streak." />
-                <DealRow Icon={ShieldCheck} title="Your data stays yours" body="Everything lives on this device. No account, no cloud, no analytics. Export or erase it anytime." />
+                <DealRow Icon={KeyRound} title="Keystones open the vault" body="Mark 2–3 tasks as keystones each morning. Locked apps stay locked until all of them are done." />
+                <DealRow Icon={Flame} title="Tasks earn screen time" body={`Each completed task adds minutes to your budget — ${SIZES.standard.work} minutes of work earns ${scrollOf("standard")} minutes of screen time, capped at ${S.dailyCap} minutes per day.`} />
+                <DealRow Icon={Lock} title="An empty budget locks the apps" body="The budget counts down while you use a locked app. At zero, the apps lock again. One emergency unlock is available per week; using it resets your streak." />
+                <DealRow Icon={ShieldCheck} title="Your data stays on this device" body="No account, no cloud sync, no analytics. Export or erase your data at any time from Profile." />
               </div>
             </div>
           )}
 
-          {/* onboarding footer */}
-          <div style={{ padding: "0 28px 34px" }}>
+          <div style={{ padding: "14px 28px 34px" }}>
             <div style={{ display: "flex", gap: 6, justifyContent: "center", marginBottom: 16 }}>
               {[0, 1, 2].map((i) => (
                 <div key={i} style={{ width: i === step ? 22 : 8, height: 8, borderRadius: 99, background: i === step ? T.gold : T.line, transition: "width .25s" }} />
@@ -245,7 +276,7 @@ export default function Warden() {
               disabled={step === 1 && !S.user.name.trim()}
               style={{ width: "100%", padding: "15px 0", borderRadius: 14, border: "none", fontWeight: 700, fontSize: 15, background: step === 1 && !S.user.name.trim() ? T.cardHi : T.gold, color: step === 1 && !S.user.name.trim() ? T.faint : "#20180A" }}
             >
-              {step === 0 ? "Get started" : step === 1 ? "Continue" : "Accept the deal"}
+              {step === 0 ? "Get started" : step === 1 ? "Continue" : "Start using Warden"}
             </button>
             {step > 0 && (
               <button onClick={() => setStep(step - 1)} style={{ width: "100%", marginTop: 8, padding: "10px 0", borderRadius: 12, border: "none", background: "transparent", color: T.dim, fontSize: 13, fontWeight: 600 }}>
@@ -259,6 +290,48 @@ export default function Warden() {
       {/* ————— MAIN APP ————— */}
       {screen === "main" && (
         <div style={shell}>
+
+          {/* ——— SESSION SCREEN (replaces everything while active) ——— */}
+          {sessionApp && (
+            <div style={{ position: "absolute", inset: 0, zIndex: 20, background: T.bg, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", animation: "fadeUp .3s ease" }}>
+              <span style={{ width: 64, height: 64, borderRadius: 20, background: "rgba(75,214,163,.12)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <sessionApp.Icon size={30} color={T.mint} />
+              </span>
+              <div style={{ marginTop: 18, fontSize: 13, letterSpacing: ".14em", color: T.dim, fontWeight: 700 }}>SESSION ACTIVE</div>
+              <div style={{ marginTop: 4, fontSize: 22, fontWeight: 700, color: T.ink }}>{sessionApp.name}</div>
+              <div style={{ marginTop: 26, fontSize: 64, fontWeight: 700, color: T.mint, lineHeight: 1, fontVariantNumeric: "tabular-nums" }}>{remaining}</div>
+              <div style={{ fontSize: 13, color: T.dim, marginTop: 6 }}>minutes remaining</div>
+              <div style={{ width: "100%", maxWidth: 240, height: 6, background: T.card, borderRadius: 99, marginTop: 22 }}>
+                <div style={{ height: "100%", width: `${earned ? (remaining / earned) * 100 : 0}%`, background: T.mint, borderRadius: 99, transition: "width 1s linear" }} />
+              </div>
+              <p style={{ marginTop: 24, fontSize: 12.5, color: T.faint, lineHeight: 1.6, maxWidth: 240 }}>
+                Warden locks {sessionApp.name} when the budget reaches zero. Prototype timing: 1 second represents 1 minute.
+              </p>
+              <button onClick={endSession} style={{ marginTop: 26, display: "flex", alignItems: "center", gap: 8, padding: "12px 26px", borderRadius: 14, border: `1px solid ${T.line}`, background: T.card, color: T.ink, fontWeight: 700, fontSize: 14 }}>
+                <Square size={13} fill={T.ink} /> End session
+              </button>
+            </div>
+          )}
+
+          {/* ——— TAKEOVER SCREEN (time expired) ——— */}
+          {takeover && (
+            <div style={{ position: "absolute", inset: 0, zIndex: 21, background: "#1A0F12", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: 32, textAlign: "center", animation: "fadeUp .3s ease" }}>
+              <span style={{ width: 72, height: 72, borderRadius: 22, background: "rgba(226,87,76,.14)", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Lock size={34} color={T.red} />
+              </span>
+              <h2 style={{ margin: "22px 0 0", fontSize: 28, fontWeight: 700, color: T.ink }}>Time is up</h2>
+              <p style={{ margin: "10px 0 0", fontSize: 14, color: T.dim, lineHeight: 1.6, maxWidth: 250 }}>
+                {takeover.name} is locked again. Today's screen-time budget is spent.
+              </p>
+              <p style={{ margin: "14px 0 0", fontSize: 12.5, color: T.faint, lineHeight: 1.6, maxWidth: 250 }}>
+                Completing remaining bonus tasks adds more minutes, up to the daily cap.
+              </p>
+              <button onClick={() => { setTakeover(null); setTab("today"); }} style={{ marginTop: 28, padding: "14px 30px", borderRadius: 14, border: "none", background: T.gold, color: "#20180A", fontWeight: 700, fontSize: 14 }}>
+                Return to tasks
+              </button>
+            </div>
+          )}
+
           <div style={{ padding: "26px 22px 12px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
@@ -275,7 +348,7 @@ export default function Warden() {
             </div>
             <div style={{ marginTop: 14 }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, color: T.dim, marginBottom: 5 }}>
-                <span>LEVEL {level} · WARDEN OF FOCUS</span>
+                <span>LEVEL {level}</span>
                 <span style={{ color: T.gold, fontWeight: 700 }}>{levelXP} / {XP_PER_LEVEL} XP</span>
               </div>
               <div style={{ height: 8, background: T.card, borderRadius: 99 }}>
@@ -287,21 +360,21 @@ export default function Warden() {
           <div style={{ margin: "2px 22px 0", padding: "12px 16px", background: access ? "rgba(75,214,163,.1)" : T.card, border: `1px solid ${access ? T.mint : T.line}`, borderRadius: 16, display: "flex", justifyContent: "space-between", alignItems: "center", animation: flash ? "pulseGold 1.2s ease" : "none" }}>
             <div>
               <div style={{ fontSize: 11, color: T.dim, letterSpacing: ".08em" }}>
-                SCROLL BUDGET {rawEarned > S.dailyCap ? `(CAPPED AT ${S.dailyCap})` : ""}
+                SCREEN-TIME BUDGET {rawEarned > S.dailyCap ? `(CAPPED AT ${S.dailyCap})` : ""}
               </div>
               <div style={{ fontSize: 26, fontWeight: 700, color: remaining ? T.gold : T.dim }}>
                 {remaining} min <span style={{ fontSize: 13, color: T.faint, fontWeight: 500 }}>of {earned} earned</span>
               </div>
             </div>
             <div style={{ fontSize: 11.5, color: access ? T.mint : T.red, fontWeight: 700, textAlign: "right", maxWidth: 120 }}>
-              {access ? "VAULT OPEN" : vaultEarnedOpen || forcedOpen ? "BUDGET SPENT · RE-LOCKED" : `LOCKED · ${keystones.length - keystonesDone} KEYSTONE${keystones.length - keystonesDone === 1 ? "" : "S"} LEFT`}
+              {access ? "VAULT OPEN" : vaultEarnedOpen || forcedOpen ? "BUDGET SPENT · LOCKED" : `LOCKED · ${keystones.length - keystonesDone} KEYSTONE${keystones.length - keystonesDone === 1 ? "" : "S"} LEFT`}
             </div>
           </div>
 
           {flash && (
             <div key={flash.key} style={{ position: "absolute", top: 188, left: 0, right: 0, textAlign: "center", pointerEvents: "none", animation: "rise 1.4s ease forwards", zIndex: 5 }}>
               <span style={{ background: T.gold, color: "#20180A", fontWeight: 700, fontSize: 14, padding: "6px 14px", borderRadius: 99 }}>
-                +{flash.xp} XP · +{flash.mins} min scroll
+                +{flash.xp} XP · +{flash.mins} min
               </span>
             </div>
           )}
@@ -313,7 +386,7 @@ export default function Warden() {
                   <div style={{ textAlign: "center", padding: "44px 20px", color: T.dim }}>
                     <KeyRound size={36} color={T.faint} />
                     <div style={{ fontWeight: 700, color: T.ink, marginTop: 12, fontSize: 16 }}>No tasks yet</div>
-                    <div style={{ fontSize: 13, marginTop: 6, lineHeight: 1.5 }}>Add 2–3 keystone tasks below.<br />They're what opens the vault today.</div>
+                    <div style={{ fontSize: 13, marginTop: 6, lineHeight: 1.5 }}>Add 2–3 keystone tasks below.<br />Completing them unlocks your apps today.</div>
                   </div>
                 ) : (
                   <>
@@ -321,7 +394,7 @@ export default function Warden() {
                     {keystones.map((t) => <TaskRow key={t.id} t={t} onToggle={toggle} onRemove={removeTask} />)}
                     {S.tasks.some((t) => !t.keystone) && (
                       <>
-                        <SectionLabel text="BONUS TASKS" sub="Extra scroll minutes" style={{ marginTop: 18 }} />
+                        <SectionLabel text="BONUS TASKS" sub="Add extra minutes to your budget" style={{ marginTop: 18 }} />
                         {S.tasks.filter((t) => !t.keystone).map((t) => <TaskRow key={t.id} t={t} onToggle={toggle} onRemove={removeTask} />)}
                       </>
                     )}
@@ -333,13 +406,13 @@ export default function Warden() {
                     value={draft.title}
                     onChange={(e) => setDraft({ ...draft, title: e.target.value })}
                     onKeyDown={(e) => e.key === "Enter" && addTask()}
-                    placeholder="New task…"
+                    placeholder="New task"
                     style={{ width: "100%", boxSizing: "border-box", background: T.bg, border: `1px solid ${T.line}`, borderRadius: 10, padding: "10px 12px", color: T.ink, fontSize: 14, fontFamily: "inherit" }}
                   />
                   <div style={{ display: "flex", gap: 6, marginTop: 10, flexWrap: "wrap" }}>
                     {Object.entries(SIZES).map(([key, s]) => (
                       <Chip key={key} active={draft.size === key} onClick={() => setDraft({ ...draft, size: key })}>
-                        {s.label} · +{xpOf(key)}xp +{scrollOf(key)}m
+                        {s.label} · +{xpOf(key)} XP · +{scrollOf(key)} min
                       </Chip>
                     ))}
                   </div>
@@ -359,38 +432,34 @@ export default function Warden() {
               <>
                 <SectionLabel
                   text="THE VAULT"
-                  sub={access ? "Open — your budget is ticking" : vaultEarnedOpen || forcedOpen ? "Budget spent. Finish bonus tasks to top up." : "Locked until keystone tasks are complete"}
+                  sub={access ? "Open. Tap an app to start a session." : vaultEarnedOpen || forcedOpen ? "Budget spent. Complete bonus tasks to add minutes." : "Locked until all keystone tasks are complete"}
                 />
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 10 }}>
-                  {blockedApps.map(({ id, name, Icon }) => (
-                    <div key={id} style={{ position: "relative", background: T.card, border: `1px solid ${access ? T.mint : T.line}`, borderRadius: 18, padding: "18px 14px", textAlign: "center", overflow: "hidden" }}>
-                      <Icon size={30} color={access ? T.ink : T.faint} style={{ opacity: access ? 1 : 0.5, transition: "opacity .4s" }} />
-                      <div style={{ marginTop: 8, fontSize: 13, fontWeight: 700, color: access ? T.ink : T.dim }}>{name}</div>
-                      <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: access ? T.mint : T.red }}>
-                        {access ? `${remaining} MIN LEFT` : "LOCKED"}
-                      </div>
-                      {!access && (
+                  {blockedApps.map((app) => {
+                    const { id, name, Icon } = app;
+                    return access ? (
+                      <button key={id} className="app-card" onClick={() => startSession(app)} style={{ position: "relative", background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: "18px 14px", textAlign: "center", transition: "all .15s" }}>
+                        <Icon size={30} color={T.ink} />
+                        <div style={{ marginTop: 8, fontSize: 13, fontWeight: 700, color: T.ink }}>{name}</div>
+                        <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: T.mint, display: "flex", alignItems: "center", justifyContent: "center", gap: 4 }}>
+                          <ExternalLink size={11} /> OPEN · {remaining} MIN
+                        </div>
+                      </button>
+                    ) : (
+                      <div key={id} style={{ position: "relative", background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: "18px 14px", textAlign: "center", overflow: "hidden" }}>
+                        <Icon size={30} color={T.faint} style={{ opacity: 0.5 }} />
+                        <div style={{ marginTop: 8, fontSize: 13, fontWeight: 700, color: T.dim }}>{name}</div>
+                        <div style={{ marginTop: 4, fontSize: 11, fontWeight: 700, color: T.red }}>LOCKED</div>
                         <div style={{ position: "absolute", inset: 0, display: "flex", justifyContent: "space-evenly", pointerEvents: "none" }}>
                           {[0, 1, 2, 3, 4].map((i) => (
                             <div key={i} style={{ width: 5, height: "120%", background: "rgba(20,27,46,.85)", borderLeft: `1px solid ${T.line}` }} />
                           ))}
                           <Lock size={14} color={T.red} style={{ position: "absolute", top: 9, right: 9 }} />
                         </div>
-                      )}
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
-
-                {access && (
-                  <button onClick={() => setScrolling(!scrolling)} style={{ width: "100%", marginTop: 14, padding: "13px 0", borderRadius: 14, border: "none", fontWeight: 700, fontSize: 14, background: scrolling ? T.red : T.mint, color: "#10251C", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-                    {scrolling ? <><Square size={14} fill="#10251C" /> Stop scrolling ({remaining} min left)</> : <><Play size={14} fill="#10251C" /> Start scroll session</>}
-                  </button>
-                )}
-                {scrolling && (
-                  <div style={{ marginTop: 8, fontSize: 11, color: T.faint, textAlign: "center" }}>
-                    demo speed: 1 second = 1 budget minute · re-locks at zero
-                  </div>
-                )}
 
                 {!access && !vaultEarnedOpen && !forcedOpen && (
                   <div style={{ marginTop: 14 }}>
@@ -401,11 +470,11 @@ export default function Warden() {
                       </button>
                     ) : (
                       <div style={{ background: "rgba(226,87,76,.08)", border: `1px solid ${T.red}`, borderRadius: 14, padding: 14 }}>
-                        <div style={{ fontSize: 13, fontWeight: 700, color: T.ink }}>This ends your {S.streak}-day streak.</div>
-                        <div style={{ fontSize: 12, color: T.dim, marginTop: 4, lineHeight: 1.5 }}>You get one of these per week. The vault opens with whatever budget you've earned so far.</div>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: T.ink }}>This resets your {S.streak}-day streak to zero.</div>
+                        <div style={{ fontSize: 12, color: T.dim, marginTop: 4, lineHeight: 1.5 }}>One emergency unlock is available per week. The vault opens with the budget earned so far today.</div>
                         <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                          <button onClick={emergencyUnlock} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: T.red, color: "#fff", fontWeight: 700, fontSize: 13 }}>Break the streak</button>
-                          <button onClick={() => setConfirmEmergency(false)} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${T.line}`, background: "transparent", color: T.ink, fontWeight: 700, fontSize: 13 }}>Keep it</button>
+                          <button onClick={emergencyUnlock} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: "none", background: T.red, color: "#fff", fontWeight: 700, fontSize: 13 }}>Confirm unlock</button>
+                          <button onClick={() => setConfirmEmergency(false)} style={{ flex: 1, padding: "10px 0", borderRadius: 10, border: `1px solid ${T.line}`, background: "transparent", color: T.ink, fontWeight: 700, fontSize: 13 }}>Cancel</button>
                         </div>
                       </div>
                     )}
@@ -413,14 +482,14 @@ export default function Warden() {
                 )}
 
                 <div style={{ marginTop: 14, padding: 14, background: T.card, borderRadius: 14, fontSize: 12.5, lineHeight: 1.55, color: T.dim, border: `1px solid ${T.line}` }}>
-                  The deal: {SIZES.standard.work} min of real work buys {scrollOf("standard")} min of feed. Daily cap {S.dailyCap} min. Budget empty means apps re-lock — no exceptions except the one above.
+                  {SIZES.standard.work} minutes of focused work earns {scrollOf("standard")} minutes of screen time. Daily cap: {S.dailyCap} minutes. When the budget reaches zero, the apps lock again.
                 </div>
               </>
             )}
 
             {tab === "stats" && (
               <>
-                <SectionLabel text="THIS WEEK" sub="Scroll minutes earned per day (sample data + live today)" />
+                <SectionLabel text="THIS WEEK" sub="Screen-time minutes earned per day. Sample data; today is live." />
                 <div style={{ display: "flex", alignItems: "flex-end", gap: 10, height: 130, marginTop: 14, padding: "0 6px" }}>
                   {[42, 35, 60, 20, 51, 45, earned].map((v, i) => (
                     <div key={i} style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", gap: 6 }}>
@@ -432,7 +501,7 @@ export default function Warden() {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginTop: 20 }}>
                   <Stat label="Current streak" value={`${S.streak} days`} />
                   <Stat label="XP today" value={`+${todayXP}`} />
-                  <Stat label="Scroll spent today" value={`${S.spent} min`} />
+                  <Stat label="Screen time used today" value={`${S.spent} min`} />
                   <Stat label="Emergency unlocks" value={S.emergencyUsed ? "1 of 1" : "0 of 1"} />
                 </div>
               </>
@@ -440,7 +509,6 @@ export default function Warden() {
 
             {tab === "profile" && (
               <>
-                {/* identity */}
                 <div style={{ display: "flex", alignItems: "center", gap: 14, background: T.card, border: `1px solid ${T.line}`, borderRadius: 18, padding: 16 }}>
                   <div style={{ width: 52, height: 52, borderRadius: 16, background: `linear-gradient(135deg, ${T.goldDeep}, ${T.gold})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 22, fontWeight: 700, color: "#20180A", flexShrink: 0 }}>
                     {(S.user.name || "W").trim().charAt(0).toUpperCase()}
@@ -451,14 +519,13 @@ export default function Warden() {
                   </div>
                 </div>
 
-                {/* settings */}
                 <SectionLabel text="SETTINGS" style={{ marginTop: 20 }} />
                 <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, overflow: "hidden" }}>
                   <div style={{ padding: "6px 0 8px", borderBottom: `1px solid ${T.line}` }}>
                     <div style={{ padding: "8px 16px 4px", fontSize: 13.5, fontWeight: 600, color: T.ink }}>
-                      Locked apps <span style={{ color: T.faint, fontWeight: 500 }}>· {S.blocked.length} of {APP_CATALOG.length}</span>
+                      Locked apps <span style={{ color: T.faint, fontWeight: 500 }}>· {S.blocked.length} of {allApps.length}</span>
                     </div>
-                    {APP_CATALOG.map(({ id, name, Icon }) => {
+                    {allApps.map(({ id, name, Icon, custom }) => {
                       const on = S.blocked.includes(id);
                       return (
                         <div key={id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "8px 16px", minHeight: 30 }}>
@@ -466,13 +533,30 @@ export default function Warden() {
                             <Icon size={15} color={on ? T.gold : T.faint} />
                           </span>
                           <span style={{ flex: 1, fontSize: 13.5, fontWeight: 600, color: on ? T.ink : T.faint, transition: "color .2s" }}>{name}</span>
+                          {custom && (
+                            <button onClick={() => removeCustomApp(id)} aria-label={`Remove ${name}`} style={{ background: "none", border: "none", color: T.faint, padding: "2px 6px", display: "flex" }}>
+                              <X size={14} />
+                            </button>
+                          )}
                           <Switch on={on} onClick={() => toggleBlocked(id)} label={`Lock ${name}`} />
                         </div>
                       );
                     })}
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 16px 4px" }}>
+                      <input
+                        value={newApp}
+                        onChange={(e) => setNewApp(e.target.value)}
+                        onKeyDown={(e) => e.key === "Enter" && addCustomApp()}
+                        placeholder="Add another app by name"
+                        style={{ flex: 1, boxSizing: "border-box", background: T.bg, border: `1px solid ${T.line}`, borderRadius: 9, padding: "8px 11px", color: T.ink, fontSize: 12.5, fontFamily: "inherit" }}
+                      />
+                      <button onClick={addCustomApp} disabled={!newApp.trim()} aria-label="Add app" style={{ width: 32, height: 32, borderRadius: 9, border: "none", background: newApp.trim() ? T.gold : T.cardHi, color: newApp.trim() ? "#20180A" : T.faint, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Plus size={16} />
+                      </button>
+                    </div>
                   </div>
                   <div style={{ padding: "13px 16px", borderBottom: `1px solid ${T.line}` }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: T.ink, marginBottom: 9 }}>Daily scroll cap</div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600, color: T.ink, marginBottom: 9 }}>Daily screen-time cap</div>
                     <Segmented options={CAP_OPTIONS} value={S.dailyCap} onChange={(c) => patch({ dailyCap: c })} format={(c) => `${c} min`} />
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "11px 16px" }}>
@@ -484,13 +568,12 @@ export default function Warden() {
                   </div>
                 </div>
 
-                {/* privacy */}
                 <SectionLabel text="PRIVACY & DATA" style={{ marginTop: 20 }} />
                 <div style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 16, overflow: "hidden" }}>
                   <div style={{ display: "flex", gap: 10, padding: "13px 16px", borderBottom: `1px solid ${T.line}` }}>
                     <ShieldCheck size={17} color={T.mint} style={{ flexShrink: 0, marginTop: 1 }} />
                     <div style={{ fontSize: 12.5, color: T.dim, lineHeight: 1.55 }}>
-                      Everything lives on this device. No account, no cloud sync, no analytics, no third-party SDKs. Warden can't see your data — nobody can.
+                      All data is stored on this device. Warden has no servers, no account system, and no analytics.
                     </div>
                   </div>
                   <button className="settings-row" onClick={exportData} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "13px 16px", background: "transparent", border: "none", borderBottom: `1px solid ${T.line}`, color: T.ink, fontSize: 13.5, fontWeight: 600, transition: "background .15s" }}>
@@ -501,13 +584,13 @@ export default function Warden() {
                   {!confirmErase ? (
                     <button className="settings-row" onClick={() => setConfirmErase(true)} style={{ width: "100%", display: "flex", alignItems: "center", gap: 10, padding: "13px 16px", background: "transparent", border: "none", color: T.red, fontSize: 13.5, fontWeight: 600, transition: "background .15s" }}>
                       <Trash2 size={16} />
-                      Erase everything
+                      Erase all data
                       <ChevronRight size={15} color={T.faint} style={{ marginLeft: "auto" }} />
                     </button>
                   ) : (
                     <div style={{ padding: "13px 16px", background: "rgba(226,87,76,.08)" }}>
                       <div style={{ fontSize: 13, fontWeight: 700, color: T.ink }}>Erase all data on this device?</div>
-                      <div style={{ fontSize: 12, color: T.dim, marginTop: 3 }}>Tasks, streak, XP, settings — gone. This can't be undone.</div>
+                      <div style={{ fontSize: 12, color: T.dim, marginTop: 3 }}>Tasks, streak, XP, and settings will be permanently deleted. This cannot be undone.</div>
                       <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
                         <button onClick={eraseAll} style={{ flex: 1, padding: "9px 0", borderRadius: 10, border: "none", background: T.red, color: "#fff", fontWeight: 700, fontSize: 12.5 }}>Erase</button>
                         <button onClick={() => setConfirmErase(false)} style={{ flex: 1, padding: "9px 0", borderRadius: 10, border: `1px solid ${T.line}`, background: "transparent", color: T.ink, fontWeight: 700, fontSize: 12.5 }}>Cancel</button>
@@ -516,14 +599,13 @@ export default function Warden() {
                   )}
                 </div>
 
-                <div style={{ marginTop: 18, textAlign: "center", fontSize: 11, color: T.faint, lineHeight: 1.6 }}>
-                  Warden v0.3.1 · built on the if-it-works-copy-it doctrine
+                <div style={{ marginTop: 18, textAlign: "center", fontSize: 11, color: T.faint }}>
+                  Warden v0.4
                 </div>
               </>
             )}
           </div>
 
-          {/* tab bar */}
           <div style={{ position: "absolute", bottom: 0, left: 0, right: 0, display: "flex", background: "rgba(12,17,32,.92)", backdropFilter: "blur(8px)", borderTop: `1px solid ${T.line}`, padding: "10px 0 18px" }}>
             {[
               { id: "today", label: "Today", Icon: ListChecks },
