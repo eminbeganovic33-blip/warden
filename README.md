@@ -19,11 +19,22 @@ Proportional earned screen time is the proven pattern (Opal, one sec). We copy i
 
 | Stage | State |
 |---|---|
-| Interactive UI prototype (React) | ✅ `prototype/warden-prototype.jsx` |
-| Gamification math (XP curve, streak rules, min/task formula) | ⬜ |
+| Interactive UI prototype (React) | ✅ v0.2 — task CRUD, draining budget, emergency unlock |
+| Gamification math (XP curve, streak rules, min/task formula) | ✅ v0.2 — see The economy |
 | React Native app shell (Expo prebuild / bare) | ⬜ |
 | Android blocking module (UsageStatsManager + overlay) | ⬜ |
 | iOS blocking (Screen Time API — requires Family Controls entitlement from Apple) | ⬜ |
+
+## The economy (v0.2)
+
+One deterministic formula, no per-task hand-tuning:
+
+- Task size = honest estimate of focused work minutes: **Quick 10 · Standard 25 · Deep 50**
+- **XP = work × 2** → 20 / 50 / 100
+- **Scroll minutes = work × 0.4** → 4 / 10 / 20 (25 min of work buys 10 min of feed)
+- **Daily cap: 60 scroll minutes**, regardless of tasks completed
+- Budget drains during a scroll session; at zero the apps re-lock automatically
+- Emergency unlock: once per week, resets the streak to zero
 
 ## Platform reality check
 
